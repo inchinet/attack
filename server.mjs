@@ -1,11 +1,19 @@
+// wa-gateway (whatsapp-web.js)
+// Changes vs previous version:
+// - Binds 127.0.0.1 only (was 0.0.0.0: reachable from the internet).
+// - Refuses to start without a real WA_TOKEN (was default 'change-me').
 import pkg from 'whatsapp-web.js';
 const { Client, LocalAuth } = pkg;
 import express from 'express';
 import qrcode from 'qrcode-terminal';
 
 const PORT  = 3001;
-const TOKEN = process.env.WA_TOKEN || 'change-me';
-const app   = express();
+const TOKEN = process.env.WA_TOKEN;
+if (!TOKEN || TOKEN === 'change-me') {
+    console.error('❌ WA_TOKEN env var must be set to a real secret. Refusing to start.');
+    process.exit(1);
+}
+const app = express();
 app.use(express.json());
 app.use((req, res, next) => {
     if (req.headers['x-token'] !== TOKEN) return res.status(401).json({error:'Unauthorized'});
@@ -46,7 +54,6 @@ app.post('/api/send', async (req, res) => {
         console.log(`✉️  Sent to ${chatId}`);
         res.json({ success: true });
     } catch(e) {
-        // Frame detaches AFTER WhatsApp processes the send — treat as success
         if (/detach|Frame|Session|Target/i.test(e.message)) {
             console.log(`✉️  Sent (frame navigated post-send) to ${chatId}`);
             res.json({ success: true });
@@ -58,4 +65,4 @@ app.post('/api/send', async (req, res) => {
 });
 
 client.initialize();
-app.listen(PORT, () => console.log(`WA Gateway on :${PORT}`));
+app.listen(PORT, '127.0.0.1', () => console.log(`WA Gateway on 127.0.0.1:${PORT}`));

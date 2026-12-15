@@ -1,62 +1,87 @@
 #!/bin/bash
-
 # =================================================================
 # CONFIG GUARD: Web Configuration Auditor
-# =================================================================
-# Audits permissions of sensitive files in the web root.
+#
+# Changes vs previous version:
+# - Audits the REAL docroots (WordPress + Nextcloud + /var/www/html),
+#   skipping any that do not exist on this host. Override with
+#   WEB_ROOTS="..." in /etc/default/update-guard.
+# - Permission check fixed: warns when the "others" digit grants any
+#   access (previous numeric -gt 640 test missed e.g. 604/644).
+# - Wider net: .env.*, wp-config.php, Nextcloud config.php,
+#   *.sql.gz / *.tar.gz backups, .save leftovers.
+# - File-integrity hashes for wp-config.php / NC config.php /
+#   .htaccess: first run records a baseline, later runs alert on
+#   change. Baseline: /var/lib/config-guard/hashes.txt
 # =================================================================
 
-WEB_ROOT="/var/www/html"
+WEB_ROOTS="/var/www/wordpress /var/www/nextcloud /var/www/html"
 LOG_FILE="/var/log/config-guard.log"
+CONFIG_FILE="/etc/default/update-guard"
+[ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE"
+HASH_DIR="/var/lib/config-guard"
+HASH_FILE="$HASH_DIR/hashes.txt"
 
-# Ensure log file is writable
 touch "$LOG_FILE" 2>/dev/null || LOG_FILE="/tmp/config-guard.log"
-
 exec > >(tee "$LOG_FILE") 2>&1
-
 echo "[$(date)] Starting Config Guard Audit..."
 
-# 1. Check for .env files and their permissions
-audit_env() {
-    echo "[*] Checking .env files..."
-    ENV_FILES=$(sudo find "$WEB_ROOT" -name ".env" 2>/dev/null)
-    for f in $ENV_FILES; do
-        PERMS=$(stat -c "%a" "$f")
-        if [ "$PERMS" -gt 640 ]; then
-            echo "    ⚠️ DANGER: $f has loose permissions ($PERMS). Should be 600 or 640."
-        else
-            echo "    ✅ $f permissions are secure ($PERMS)."
-        fi
+check_secret_perms() {
+    # $1 = file; warn if group/other can read it
+    perms=$(stat -c "%a" "$1")
+    others=${perms: -1}
+    group=${perms: -2:1}
+    if [ "$others" -ne 0 ] || [ "$group" -gt 4 ]; then
+        echo "    ⚠️ DANGER: $1 permissions $perms (group/other access). Should be 600 or 640."
+    else
+        echo "    ✅ $1 permissions are secure ($perms)."
+    fi
+}
+
+for ROOT in $WEB_ROOTS; do
+    [ -d "$ROOT" ] || continue
+    echo "[*] Auditing $ROOT"
+
+    echo "  - Secret config files:"
+    sudo find "$ROOT" \( -name ".env" -o -name ".env.*" -o -name "wp-config.php" \
+        -o -path "*/config/config.php" \) -type f 2>/dev/null | while read -r f; do
+        check_secret_perms "$f"
     done
-}
 
-# 2. Check for .git directories in web root
-audit_git() {
-    echo "[*] Checking for exposed .git directories..."
-    GIT_DIRS=$(sudo find "$WEB_ROOT" -name ".git" -type d 2>/dev/null)
-    if [ -n "$GIT_DIRS" ]; then
-        echo "    ⚠️ WARNING: Exposed .git directories found in web root:"
-        echo "$GIT_DIRS"
+    echo "  - Exposed .git directories:"
+    GIT_DIRS=$(sudo find "$ROOT" -name ".git" -type d 2>/dev/null)
+    [ -n "$GIT_DIRS" ] && echo "    ⚠️ WARNING: $GIT_DIRS" || echo "    ✅ None."
+
+    echo "  - Backup/leftover files:"
+    BACKUPS=$(sudo find "$ROOT" -regex ".*\.\(sql\|sql\.gz\|zip\|tar\|tar\.gz\|bak\|old\|save\)$" 2>/dev/null)
+    [ -n "$BACKUPS" ] && echo "    ⚠️ WARNING: $BACKUPS" || echo "    ✅ None."
+done
+
+# --- Integrity baseline for critical config files ---
+echo "[*] Integrity check (wp-config / NC config / .htaccess)..."
+sudo mkdir -p "$HASH_DIR"
+TMP_HASHES=$(mktemp)
+for ROOT in $WEB_ROOTS; do
+    [ -d "$ROOT" ] || continue
+    sudo find "$ROOT" -maxdepth 3 \( -name "wp-config.php" -o -name ".htaccess" \
+        -o -path "*/config/config.php" \) -type f 2>/dev/null
+done | sort -u | while read -r f; do
+    sudo sha256sum "$f" 2>/dev/null
+done > "$TMP_HASHES"
+
+if [ ! -f "$HASH_FILE" ]; then
+    sudo cp "$TMP_HASHES" "$HASH_FILE"
+    echo "    ℹ️ Baseline recorded ($(wc -l < "$TMP_HASHES") files). Future changes will alert."
+else
+    if ! diff -q "$HASH_FILE" "$TMP_HASHES" > /dev/null 2>&1; then
+        echo "    🚨 CHANGED since baseline:"
+        diff "$HASH_FILE" "$TMP_HASHES" | grep -E '^[<>]' || true
+        echo "    If YOU made this change, refresh the baseline:"
+        echo "    sudo cp $TMP_HASHES $HASH_FILE   (before this temp file is removed)"
     else
-        echo "    ✅ No exposed .git directories found."
+        echo "    ✅ No changes since baseline."
     fi
-}
-
-# 3. Check for sensitive backup files (.sql, .zip, .tar, .bak)
-audit_backups() {
-    echo "[*] Checking for potentially sensitive backup files..."
-    BACKUP_FILES=$(sudo find "$WEB_ROOT" -regex ".*\(.sql\|.zip\|.tar\|.bak\|.old\)$" 2>/dev/null)
-    if [ -n "$BACKUP_FILES" ]; then
-        echo "    ⚠️ WARNING: Found backup/old files in web root:"
-        echo "$BACKUP_FILES"
-    else
-        echo "    ✅ No sensitive backup files found in web root."
-    fi
-}
-
-# Execution
-audit_env
-audit_git
-audit_backups
+fi
+rm -f "$TMP_HASHES"
 
 echo "[$(date)] Config Guard Audit complete."
