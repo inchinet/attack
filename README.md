@@ -75,7 +75,10 @@
 1.  它讀取 `access.log`（這是標準 Fail2ban 忽略的）。
 2.  它計算*流量大小*（這是 Fail2ban 不會計算的）。
 3.  當發現某個 IP 超過閾值（例如：30次請求/分鐘）時，它會手動觸發 `fail2ban-client` 以立即封鎖該 IP。
-
+4.  檢查 banned IP 總數:
+```Bash  
+echo "$(hostname): $(for j in $(sudo fail2ban-client status | sed -n 's/.*Jail list:[[:space:]]*//p' | tr -d ','); do sudo fail2ban-client status "$j"; done | sed -n 's/.*Banned IP list:[[:space:]]*//p' | tr ' ' '\n' | grep -v '^$' | sort -u | grep -c .) banned IPs"
+```
 ---
 
 ## ⚙️ 設定說明

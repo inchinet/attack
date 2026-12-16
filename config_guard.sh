@@ -13,6 +13,8 @@
 # - File-integrity hashes for wp-config.php / NC config.php /
 #   .htaccess: first run records a baseline, later runs alert on
 #   change. Baseline: /var/lib/config-guard/hashes.txt
+# - After a change YOU made and verified, refresh the baseline:
+#   sudo /var/www/html/config_guard.sh --rebaseline
 # =================================================================
 
 WEB_ROOTS="/var/www/wordpress /var/www/nextcloud /var/www/html"
@@ -21,6 +23,13 @@ CONFIG_FILE="/etc/default/update-guard"
 [ -r "$CONFIG_FILE" ] && . "$CONFIG_FILE"
 HASH_DIR="/var/lib/config-guard"
 HASH_FILE="$HASH_DIR/hashes.txt"
+
+REBASELINE=false
+case "$1" in
+    "") ;;
+    --rebaseline) REBASELINE=true ;;
+    *) echo "Usage: $0 [--rebaseline]" >&2; exit 1 ;;
+esac
 
 touch "$LOG_FILE" 2>/dev/null || LOG_FILE="/tmp/config-guard.log"
 exec > >(tee "$LOG_FILE") 2>&1
@@ -69,15 +78,15 @@ done | sort -u | while read -r f; do
     sudo sha256sum "$f" 2>/dev/null
 done > "$TMP_HASHES"
 
-if [ ! -f "$HASH_FILE" ]; then
+if [ "$REBASELINE" = true ] || [ ! -f "$HASH_FILE" ]; then
     sudo cp "$TMP_HASHES" "$HASH_FILE"
     echo "    ℹ️ Baseline recorded ($(wc -l < "$TMP_HASHES") files). Future changes will alert."
 else
     if ! diff -q "$HASH_FILE" "$TMP_HASHES" > /dev/null 2>&1; then
         echo "    🚨 CHANGED since baseline:"
         diff "$HASH_FILE" "$TMP_HASHES" | grep -E '^[<>]' || true
-        echo "    If YOU made this change, refresh the baseline:"
-        echo "    sudo cp $TMP_HASHES $HASH_FILE   (before this temp file is removed)"
+        echo "    If YOU made this change and verified it, refresh the baseline:"
+        echo "    sudo $0 --rebaseline"
     else
         echo "    ✅ No changes since baseline."
     fi
