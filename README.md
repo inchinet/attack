@@ -508,7 +508,19 @@ sudo ./security_hardening.sh
 0 8 * * * /var/www/html/persistence_guard.sh >> /var/log/persistence-guard.log 2>&1
 ```
 
-`config_guard.sh` 首次執行會記錄關鍵檔案（wp-config.php、Nextcloud config.php、.htaccess）的完整性基準；`persistence_guard.sh` 首次執行會記錄 SSH 金鑰/cron/systemd 基準。之後自己作出合法變更時，分別以更新基準檔案或 `persistence_guard.sh --rebaseline` 重新記錄。
+`config_guard.sh` 首次執行會記錄關鍵檔案（wp-config.php、Nextcloud config.php、.htaccess）的完整性基準（`/var/lib/config-guard/hashes.txt`）；`persistence_guard.sh` 首次執行會記錄 SSH 金鑰/cron/systemd 基準（`/var/lib/persistence-guard/hashes.txt`）。基準檔案平時無需手動修改。
+
+**收到警報時的處理流程：先核實，後重建基準。**
+
+1. 先確認變更來源。常見的正常變更包括：自己修改 crontab 或設定檔案、apt/snap 自動更新重寫 systemd unit（例如 snap 版 certbot 更新後，`snap.certbot.renew.service` 與 `.timer` 的雜湊值會改變，可用檔案修改時間、`snap changes --abs-time` 與 `systemctl cat` 核對）。
+2. 確認變更屬於自己操作或正常更新、內容無異常後，才重新記錄基準：
+
+```bash
+sudo /var/www/html/config_guard.sh --rebaseline
+sudo /var/www/html/persistence_guard.sh --rebaseline
+```
+
+切勿未經核實直接重建基準，否則會把入侵者留下的變更當成正常狀態。重新記錄基準只會更新完整性對照，不會消除 `config_guard.sh` 的其他警告（例如外露的備份檔案或權限過寬的設定檔案），該等警告仍須逐項處理。
 
 **Cockpit 強固 (僅限作者)：**
 
