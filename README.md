@@ -522,6 +522,8 @@ sudo /var/www/html/persistence_guard.sh --rebaseline
 
 切勿未經核實直接重建基準，否則會把入侵者留下的變更當成正常狀態。重新記錄基準只會更新完整性對照，不會消除 `config_guard.sh` 的其他警告（例如外露的備份檔案或權限過寬的設定檔案），該等警告仍須逐項處理。
 
+`persistence_guard.sh` 對 snap 自動更新有條件自動接受：若變更僅限既有 `snap.*` systemd unit 的雜湊值（無新增或刪除 unit、無其他檔案變更）、24 小時內有該 snap 的 auto-refresh 紀錄，且 service 仍經 `/usr/bin/snap` 執行，基準中的 snap 記錄會自動更新並發出 ℹ️ 通知；其餘任何變更照常發出 🚨 警報，須先核實來源再手動 `--rebaseline`。
+
 **Cockpit 強固 (僅限作者)：**
 
 預設情況下，Cockpit（Port 9090）可能對公網開放。為了遵守「僅限作者 (`Author Only`)」規則，您可以將它綁定至您的區域網路 (LAN) IP。這不僅防止暴露在網際網路，同時仍允許從您的家用網路（或透過路由器上的秘密端口轉發）存取。
